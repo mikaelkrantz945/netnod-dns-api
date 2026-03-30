@@ -7,42 +7,95 @@
  * Installation:
  *   1. Copy this file to: includes/modules/Hosting/netnodDns/class.netnodDns.php
  *   2. In HostBill admin: Settings → Apps & Integrations → Server Modules → Netnod DNS
- *   3. Add a server with central config (see Server Fields below)
+ *   3. Add a server and fill in the configuration fields
  *   4. Create a product linked to this module
  *
- * Server Fields (configured once on the server — applies to ALL zones):
- *   - hostname     — API URL (api.nordnic.net)
- *   - password     — API Key (X-API-Key)
- *   - nameserver1  — Primary NS, e.g. ns1.nordnic.net
- *   - nameserver2  — Secondary NS, e.g. ns2.nordnic.net
- *   - nameserver3  — Tertiary NS (optional), e.g. ns3.nordnic.net
- *   - nameserver4  — Quaternary NS (optional), e.g. ns4.nordnic.net
- *   - field1 (Master IP)     — Your authoritative DNS IP that Netnod pulls zones from
- *   - field2 (TSIG Key)      — TSIG key name for authenticated zone transfers
- *   - field3 (End Customer)  — Default endcustomer identifier at Netnod
- *   - field4 (Netnod Product) — Netnod product type (e.g. premium-b, anycast)
- *
- * Product Custom Fields:
- *   - domain (text, required) — the zone name the customer is ordering
- *
- * The customer ONLY provides the domain name. Everything else is centrally configured.
+ * All config is on the server — customer only provides domain name.
  */
 
 class netnodDns extends HostingModule {
 
     protected $description = 'Netnod DNSNODE - Secondary DNS Provisioning';
-    protected $options = [];
-    protected $serverFields = [
-        'hostname'    => 'API URL (e.g. api.nordnic.net)',
-        'password'    => 'API Key (X-API-Key)',
-        'nameserver1' => 'NS1 (e.g. ns1.nordnic.net)',
-        'nameserver2' => 'NS2 (e.g. ns2.nordnic.net)',
-        'nameserver3' => 'NS3 (optional)',
-        'nameserver4' => 'NS4 (optional)',
-        'field1'      => 'Master IP (your DNS server that Netnod pulls from)',
-        'field2'      => 'TSIG Key (for zone transfer authentication)',
-        'field3'      => 'End Customer ID (your Netnod customer identifier)',
-        'field4'      => 'Netnod Product (e.g. premium-b)',
+
+    protected $options = [
+        'option1' => [
+            'name'    => 'api_url',
+            'label'   => 'API URL',
+            'type'    => 'input',
+            'default' => 'api.nordnic.net',
+        ],
+        'option2' => [
+            'name'    => 'api_key',
+            'label'   => 'API Key (X-API-Key)',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option3' => [
+            'name'    => 'master_ip',
+            'label'   => 'Master IP (your DNS server)',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option4' => [
+            'name'    => 'tsig_key',
+            'label'   => 'TSIG Key Name',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option5' => [
+            'name'    => 'netnod_product',
+            'label'   => 'Netnod Product (e.g. premium-b)',
+            'type'    => 'input',
+            'default' => 'premium-b',
+        ],
+        'option6' => [
+            'name'    => 'endcustomer',
+            'label'   => 'End Customer ID (your Netnod customer ID)',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option7' => [
+            'name'    => 'ns1',
+            'label'   => 'NS1',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option8' => [
+            'name'    => 'ns2',
+            'label'   => 'NS2',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option9' => [
+            'name'    => 'ns3',
+            'label'   => 'NS3',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option10' => [
+            'name'    => 'ns4',
+            'label'   => 'NS4',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option11' => [
+            'name'    => 'ns5',
+            'label'   => 'NS5',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option12' => [
+            'name'    => 'ns6',
+            'label'   => 'NS6',
+            'type'    => 'input',
+            'default' => '',
+        ],
+        'option13' => [
+            'name'    => 'ns7',
+            'label'   => 'NS7',
+            'type'    => 'input',
+            'default' => '',
+        ],
     ];
 
     /**
@@ -55,13 +108,18 @@ class netnodDns extends HostingModule {
         }
 
         $payload = $this->buildZonePayload($zone);
-        $result = $this->apiCall('POST', '/zones', $payload);
+        if ($payload === false) {
+            return false; // error already set
+        }
 
+        $result = $this->apiCall('POST', '/zones', $payload);
         if ($result === false) {
             return $this->error('Failed to create zone: ' . $this->lastError);
         }
 
-        $this->addInfo('Zone created: ' . $zone);
+        // Return NS records to customer
+        $nsInfo = $this->getNsRecords();
+        $this->addInfo('Zone created: ' . $zone . '. NS records: ' . $nsInfo);
         return true;
     }
 
@@ -75,7 +133,6 @@ class netnodDns extends HostingModule {
         }
 
         $result = $this->apiCall('DELETE', '/zones/' . urlencode($zone));
-
         if ($result === false) {
             return $this->error('Failed to delete zone: ' . $this->lastError);
         }
@@ -110,10 +167,12 @@ class netnodDns extends HostingModule {
         }
 
         $payload = $this->buildZonePayload($zone);
-        unset($payload['name']); // PUT doesn't need name in body
+        if ($payload === false) {
+            return false;
+        }
+        unset($payload['name']);
 
         $result = $this->apiCall('PUT', '/zones/' . urlencode($zone), $payload);
-
         if ($result === false) {
             return $this->error('Failed to update zone: ' . $this->lastError);
         }
@@ -127,19 +186,15 @@ class netnodDns extends HostingModule {
      */
     public function testConnection() {
         $result = $this->apiCall('GET', '/health');
-
         if ($result === false) {
             return $this->error('Connection failed: ' . $this->lastError);
         }
 
         if (isset($result['status']) && $result['status'] === 'ok') {
-            $masterIp = $this->getServerField('field1');
-            $tsig     = $this->getServerField('field2');
-            $ns1      = $this->getServerField('nameserver1');
-            $info     = 'Connection OK.';
-            $info    .= ' Master: ' . ($masterIp ?: '(not set)');
-            $info    .= ' TSIG: '   . ($tsig ?: '(not set)');
-            $info    .= ' NS1: '    . ($ns1 ?: '(not set)');
+            $info  = 'Connection OK.';
+            $info .= ' Master: ' . ($this->getOption('master_ip') ?: '(not set)');
+            $info .= ' TSIG: '   . ($this->getOption('tsig_key') ?: '(not set)');
+            $info .= ' NS: '     . ($this->getNsRecords() ?: '(not set)');
             $this->addInfo($info);
             return true;
         }
@@ -151,17 +206,13 @@ class netnodDns extends HostingModule {
 
     private $lastError = '';
 
-    /**
-     * Get the domain from the order. Tries custom field 'domain', then
-     * falls back to the account's associated domain.
-     */
     private function getDomain() {
-        // Try custom field first
+        // Try custom field
         $domain = $this->getCustomField('domain');
         if (!empty($domain)) {
             return $domain;
         }
-        // Fall back to HostBill's built-in domain field
+        // Fall back to HostBill's built-in domain
         if (!empty($this->options['domain'])) {
             return trim($this->options['domain']);
         }
@@ -169,17 +220,66 @@ class netnodDns extends HostingModule {
     }
 
     /**
+     * Get a module option value by name.
+     */
+    private function getOption($name) {
+        // Search through options array for matching name
+        foreach ($this->options as $key => $opt) {
+            if (is_array($opt) && isset($opt['name']) && $opt['name'] === $name) {
+                // The saved value is stored with the option key
+                $val = $this->getConfigOption($key);
+                if (!empty($val)) {
+                    return trim($val);
+                }
+                return trim($opt['default'] ?? '');
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Get saved config option value from HostBill.
+     */
+    private function getConfigOption($key) {
+        // HostBill stores saved options in $this->settings or via parent methods
+        if (method_exists($this, 'getSettings')) {
+            $settings = $this->getSettings();
+            if (isset($settings[$key])) {
+                return $settings[$key];
+            }
+        }
+        if (isset($this->configuration[$key])) {
+            return $this->configuration[$key];
+        }
+        return '';
+    }
+
+    /**
+     * Build NS records string from config.
+     */
+    private function getNsRecords() {
+        $ns = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $val = $this->getOption('ns' . $i);
+            if (!empty($val)) {
+                $ns[] = $val;
+            }
+        }
+        return implode(', ', $ns);
+    }
+
+    /**
      * Build the JSON payload for creating/updating a zone.
-     * All values come from the SERVER config, not from the customer.
      */
     private function buildZonePayload($zone) {
-        $masterIp = $this->getServerField('field1');
-        $tsigKey  = $this->getServerField('field2');
-        $endcust  = $this->getServerField('field3');
-        $product  = $this->getServerField('field4');
+        $masterIp = $this->getOption('master_ip');
+        $tsigKey  = $this->getOption('tsig_key');
+        $endcust  = $this->getOption('endcustomer');
+        $product  = $this->getOption('netnod_product');
 
         if (empty($masterIp)) {
-            return $this->error('Master IP not configured on server');
+            $this->addError('Master IP not configured in module settings');
+            return false;
         }
 
         $master = ['ip' => $masterIp];
@@ -201,12 +301,8 @@ class netnodDns extends HostingModule {
         return $payload;
     }
 
-    private function getServerField($field) {
-        return trim($this->server[$field] ?? '');
-    }
-
     private function getApiUrl() {
-        $host = $this->getServerField('hostname');
+        $host = $this->getOption('api_url');
         if (empty($host)) {
             return '';
         }
@@ -217,11 +313,11 @@ class netnodDns extends HostingModule {
     }
 
     private function getApiKey() {
-        return $this->getServerField('password');
+        return $this->getOption('api_key');
     }
 
     private function getCustomField($name) {
-        if (!empty($this->options[$name])) {
+        if (!empty($this->options[$name]) && !is_array($this->options[$name])) {
             return trim($this->options[$name]);
         }
         if (method_exists($this, 'getParam')) {
@@ -241,7 +337,7 @@ class netnodDns extends HostingModule {
         $apiKey = $this->getApiKey();
 
         if (empty($url) || empty($apiKey)) {
-            $this->lastError = 'Server not configured (missing hostname or API key)';
+            $this->lastError = 'Module not configured (missing API URL or API Key)';
             return false;
         }
 
