@@ -7,14 +7,25 @@
  * Installation:
  *   1. Copy this file to: includes/modules/Hosting/netnodDns/class.netnodDns.php
  *   2. In HostBill admin: Settings → Apps & Integrations → Server Modules → Netnod DNS
- *   3. Add a server: hostname = api.nordnic.net, password = your X-API-Key
+ *   3. Add a server with central config (see Server Fields below)
  *   4. Create a product linked to this module
  *
- * Custom fields on the product (HostBill admin → Products → Edit → Custom Fields):
- *   - domain      (text, required) — zone name, e.g. "example.com"
- *   - master_ip   (text, required) — master nameserver IP
- *   - tsig_key    (text, optional) — TSIG key name for zone transfers
- *   - endcustomer (text, optional) — end customer identifier
+ * Server Fields (configured once on the server — applies to ALL zones):
+ *   - hostname     — API URL (api.nordnic.net)
+ *   - password     — API Key (X-API-Key)
+ *   - nameserver1  — Primary NS, e.g. ns1.nordnic.net
+ *   - nameserver2  — Secondary NS, e.g. ns2.nordnic.net
+ *   - nameserver3  — Tertiary NS (optional), e.g. ns3.nordnic.net
+ *   - nameserver4  — Quaternary NS (optional), e.g. ns4.nordnic.net
+ *   - field1 (Master IP)     — Your authoritative DNS IP that Netnod pulls zones from
+ *   - field2 (TSIG Key)      — TSIG key name for authenticated zone transfers
+ *   - field3 (End Customer)  — Default endcustomer identifier at Netnod
+ *   - field4 (Netnod Product) — Netnod product type (e.g. premium-b, anycast)
+ *
+ * Product Custom Fields:
+ *   - domain (text, required) — the zone name the customer is ordering
+ *
+ * The customer ONLY provides the domain name. Everything else is centrally configured.
  */
 
 class netnodDns extends HostingModule {
@@ -22,36 +33,28 @@ class netnodDns extends HostingModule {
     protected $description = 'Netnod DNSNODE - Secondary DNS Provisioning';
     protected $options = [];
     protected $serverFields = [
-        'hostname' => 'API URL (api.nordnic.net)',
-        'password' => 'API Key (X-API-Key)',
+        'hostname'    => 'API URL (e.g. api.nordnic.net)',
+        'password'    => 'API Key (X-API-Key)',
+        'nameserver1' => 'NS1 (e.g. ns1.nordnic.net)',
+        'nameserver2' => 'NS2 (e.g. ns2.nordnic.net)',
+        'nameserver3' => 'NS3 (optional)',
+        'nameserver4' => 'NS4 (optional)',
+        'field1'      => 'Master IP (your DNS server that Netnod pulls from)',
+        'field2'      => 'TSIG Key (for zone transfer authentication)',
+        'field3'      => 'End Customer ID (your Netnod customer identifier)',
+        'field4'      => 'Netnod Product (e.g. premium-b)',
     ];
 
     /**
      * Called when order is activated — create the DNS zone.
      */
     public function create() {
-        $zone       = $this->getCustomField('domain');
-        $masterIp   = $this->getCustomField('master_ip');
-        $tsigKey    = $this->getCustomField('tsig_key');
-        $endcust    = $this->getCustomField('endcustomer');
-
-        if (empty($zone) || empty($masterIp)) {
-            return $this->error('Missing required fields: domain and master_ip');
+        $zone = $this->getDomain();
+        if (empty($zone)) {
+            return $this->error('Missing domain name');
         }
 
-        $master = ['ip' => $masterIp];
-        if (!empty($tsigKey)) {
-            $master['tsig'] = $tsigKey;
-        }
-
-        $payload = [
-            'name'    => $zone,
-            'masters' => [$master],
-        ];
-        if (!empty($endcust)) {
-            $payload['endcustomer'] = $endcust;
-        }
-
+        $payload = $this->buildZonePayload($zone);
         $result = $this->apiCall('POST', '/zones', $payload);
 
         if ($result === false) {
@@ -66,10 +69,9 @@ class netnodDns extends HostingModule {
      * Called when service is terminated — delete the DNS zone.
      */
     public function terminate() {
-        $zone = $this->getCustomField('domain');
-
+        $zone = $this->getDomain();
         if (empty($zone)) {
-            return $this->error('Missing domain field');
+            return $this->error('Missing domain name');
         }
 
         $result = $this->apiCall('DELETE', '/zones/' . urlencode($zone));
@@ -83,10 +85,10 @@ class netnodDns extends HostingModule {
     }
 
     /**
-     * Called when service is suspended — we don't remove the zone, just log it.
+     * Called when service is suspended — no action at Netnod.
      */
     public function suspend() {
-        $this->addInfo('Zone suspended (no action on Netnod — zone remains active)');
+        $this->addInfo('Zone suspended (zone remains active on Netnod)');
         return true;
     }
 
@@ -99,27 +101,16 @@ class netnodDns extends HostingModule {
     }
 
     /**
-     * Called when package/plan is changed — update masters if needed.
+     * Called when package/plan is changed — update zone config.
      */
     public function changePackage() {
-        $zone       = $this->getCustomField('domain');
-        $masterIp   = $this->getCustomField('master_ip');
-        $tsigKey    = $this->getCustomField('tsig_key');
-        $endcust    = $this->getCustomField('endcustomer');
-
-        if (empty($zone) || empty($masterIp)) {
-            return $this->error('Missing required fields: domain and master_ip');
+        $zone = $this->getDomain();
+        if (empty($zone)) {
+            return $this->error('Missing domain name');
         }
 
-        $master = ['ip' => $masterIp];
-        if (!empty($tsigKey)) {
-            $master['tsig'] = $tsigKey;
-        }
-
-        $payload = ['masters' => [$master]];
-        if (!empty($endcust)) {
-            $payload['endcustomer'] = $endcust;
-        }
+        $payload = $this->buildZonePayload($zone);
+        unset($payload['name']); // PUT doesn't need name in body
 
         $result = $this->apiCall('PUT', '/zones/' . urlencode($zone), $payload);
 
@@ -142,7 +133,14 @@ class netnodDns extends HostingModule {
         }
 
         if (isset($result['status']) && $result['status'] === 'ok') {
-            $this->addInfo('Connection OK');
+            $masterIp = $this->getServerField('field1');
+            $tsig     = $this->getServerField('field2');
+            $ns1      = $this->getServerField('nameserver1');
+            $info     = 'Connection OK.';
+            $info    .= ' Master: ' . ($masterIp ?: '(not set)');
+            $info    .= ' TSIG: '   . ($tsig ?: '(not set)');
+            $info    .= ' NS1: '    . ($ns1 ?: '(not set)');
+            $this->addInfo($info);
             return true;
         }
 
@@ -153,8 +151,62 @@ class netnodDns extends HostingModule {
 
     private $lastError = '';
 
+    /**
+     * Get the domain from the order. Tries custom field 'domain', then
+     * falls back to the account's associated domain.
+     */
+    private function getDomain() {
+        // Try custom field first
+        $domain = $this->getCustomField('domain');
+        if (!empty($domain)) {
+            return $domain;
+        }
+        // Fall back to HostBill's built-in domain field
+        if (!empty($this->options['domain'])) {
+            return trim($this->options['domain']);
+        }
+        return '';
+    }
+
+    /**
+     * Build the JSON payload for creating/updating a zone.
+     * All values come from the SERVER config, not from the customer.
+     */
+    private function buildZonePayload($zone) {
+        $masterIp = $this->getServerField('field1');
+        $tsigKey  = $this->getServerField('field2');
+        $endcust  = $this->getServerField('field3');
+        $product  = $this->getServerField('field4');
+
+        if (empty($masterIp)) {
+            return $this->error('Master IP not configured on server');
+        }
+
+        $master = ['ip' => $masterIp];
+        if (!empty($tsigKey)) {
+            $master['tsig'] = $tsigKey;
+        }
+
+        $payload = [
+            'name'    => $zone,
+            'masters' => [$master],
+        ];
+        if (!empty($product)) {
+            $payload['product'] = $product;
+        }
+        if (!empty($endcust)) {
+            $payload['endcustomer'] = $endcust;
+        }
+
+        return $payload;
+    }
+
+    private function getServerField($field) {
+        return trim($this->server[$field] ?? '');
+    }
+
     private function getApiUrl() {
-        $host = trim($this->server['hostname'] ?? '');
+        $host = $this->getServerField('hostname');
         if (empty($host)) {
             return '';
         }
@@ -165,15 +217,13 @@ class netnodDns extends HostingModule {
     }
 
     private function getApiKey() {
-        return trim($this->server['password'] ?? '');
+        return $this->getServerField('password');
     }
 
     private function getCustomField($name) {
-        // Try options first (module config), then client data
         if (!empty($this->options[$name])) {
             return trim($this->options[$name]);
         }
-        // Check account custom fields
         if (method_exists($this, 'getParam')) {
             $val = $this->getParam($name);
             if (!empty($val)) {
@@ -242,7 +292,7 @@ class netnodDns extends HostingModule {
         }
 
         if (empty($response)) {
-            return true; // DELETE returns empty on success
+            return true;
         }
 
         $decoded = json_decode($response, true);
