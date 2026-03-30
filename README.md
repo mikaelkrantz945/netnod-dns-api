@@ -48,11 +48,11 @@ All settings are configured centrally on the server — customers only provide t
 
 | Field | Description | Example |
 |-------|-------------|---------|
-| **API URL** | Your API middleware endpoint | `api.nordnic.net` |
+| **API URL** | Your API middleware endpoint | `api.yourdomain.com` |
 | **API Key** | Authentication key for the API | `your-api-key` |
-| **Master IP** | Your authoritative DNS server IP that Netnod pulls zones from | `185.231.103.188` |
-| **TSIG Key Name** | TSIG key for authenticated zone transfers (AXFR/IXFR) | `netnod-mycompany-key.` |
-| **End Customer ID** | Your customer identifier at Netnod | `my-company` |
+| **Master IP** | Your authoritative DNS server IP that Netnod pulls zones from | `<ip-to-your-master>` |
+| **TSIG Key Name** | TSIG key for authenticated zone transfers (AXFR/IXFR) | `<your-tsig-key-name>.` |
+| **End Customer ID** | Your customer identifier at Netnod | `<your-customer-id>` |
 | **Netnod Product** | Netnod product type | `premium-b` |
 | **NS1–NS7** | Nameserver hostnames (displayed to customers) | `ns1.example.net` |
 
@@ -139,9 +139,9 @@ curl -X POST https://api.example.com/zones \
   -H "Content-Type: application/json" \
   -d '{
     "name": "example.com",
-    "masters": [{"ip": "185.231.103.188", "tsig": "my-tsig-key."}],
+    "masters": [{"ip": "<ip-to-your-master>", "tsig": "my-tsig-key."}],
     "product": "premium-b",
-    "endcustomer": "my-company"
+    "endcustomer": "<your-customer-id>"
   }'
 ```
 
@@ -154,14 +154,18 @@ curl -X DELETE https://api.example.com/zones/example.com \
 
 ## Netnod DNSNODE API v3
 
-The upstream Netnod API is documented at [netnod.se/dns](https://www.netnod.se/dns/dnsnode). Key details:
+The upstream Netnod API provides secondary DNS zone provisioning and monitoring:
 
 - **Base URL**: `https://dnsnodeapi.netnod.se/apiv3/`
 - **Auth**: Token-based (`Authorization: Token <token>`)
 - **Purpose**: Secondary DNS zone provisioning and monitoring
 - **Zone transfers**: AXFR/IXFR from your master, optionally secured with TSIG
 
-Contact [dnsnode@netnod.se](mailto:dnsnode@netnod.se) for API access and documentation.
+## Author
+
+Developed by Mikael Krantz — [mikael@no-ack.se](mailto:mikael@no-ack.se)
+
+No Ack Infrastruktur AB — [noackhosting.se](https://noackhosting.se)
 
 ## License
 
